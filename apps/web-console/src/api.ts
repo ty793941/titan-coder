@@ -16,12 +16,20 @@ import type {
 import type {
   ConversationRequest,
   ConversationSnapshot,
+  StageDraftAccept,
 } from "@titan/contracts";
 
 export interface WorkProposalAccepted {
   sourceTurnId: string;
   proposalChecksum: string;
   task: Task;
+  artifact: Artifact;
+}
+
+export interface StageDraftAccepted {
+  sourceTurnId: string;
+  proposalChecksum: string;
+  taskId: string;
   artifact: Artifact;
 }
 
@@ -126,6 +134,22 @@ export function createConsoleApi(base = "") {
     );
   }
   return {
+    acceptStageDraft: (
+      projectId: string,
+      input: StageDraftAccept,
+      csrfToken: string,
+    ) =>
+      localPost<StageDraftAccepted>(
+        `/projects/${id(projectId)}/tasks/${id(input.taskId)}/stage-drafts/accept`,
+        {
+          turnId: input.turnId,
+          taskId: input.taskId,
+          taskVersion: input.taskVersion,
+          proposalChecksum: input.proposalChecksum,
+          confirmed: input.confirmed,
+        },
+        csrfToken,
+      ),
     acceptWorkProposal: (
       projectId: string,
       input: { turnId: string; proposalChecksum: string; confirmed: true },

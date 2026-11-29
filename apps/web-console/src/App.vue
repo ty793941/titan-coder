@@ -20,7 +20,7 @@ import {
 } from "./product/routes";
 import { useProductData } from "./product/useProductData";
 import type { Artifact } from "./types";
-import type { WorkProposalAccepted } from "./api";
+import type { StageDraftAccepted, WorkProposalAccepted } from "./api";
 
 const route = ref<ProductRoute>(parseProductRoute(window.location.hash));
 const product = useProductData();
@@ -89,6 +89,14 @@ async function proposalAccepted(_result: WorkProposalAccepted) {
   if (!synced && window.location.hash === origin)
     notice.value =
       "目标和草稿已保存，但资料尚未同步。请稍后点击目标或审批入口重试。";
+}
+async function stageDraftAccepted(_result: StageDraftAccepted) {
+  const origin = window.location.hash;
+  notice.value = "阶段草稿已保存，等待审批。尚未批准或推进阶段。";
+  const synced = await product.refresh();
+  if (!synced && window.location.hash === origin)
+    notice.value =
+      "草稿已保存，但资料尚未同步。请保留当前卡片，稍后重试审批入口。";
 }
 async function openProposalTask(taskId: string) {
   const origin = window.location.hash;
@@ -282,9 +290,11 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", updateRoute));
         :key="route.projectId"
         :project-id="route.projectId"
         :local="product.local.value"
+        :tasks="projectTasks(route.projectId)"
         @settings="navigate({ name: 'settings' })"
         @close="managerOpen = false"
         @accepted="proposalAccepted"
+        @draft-accepted="stageDraftAccepted"
         @task="openProposalTask"
         @review="openProposalReview"
       />
@@ -308,6 +318,22 @@ onBeforeUnmount(() => window.removeEventListener("hashchange", updateRoute));
         @refresh="product.refresh"
         @notify="(message) => (notice = message)"
         @run="navigate({ name: 'launch', taskId: selectedTask.id })"
+        @draft="managerOpen = true"
+      />
+      <ManagerConversation
+        v-if="managerOpen"
+        :key="selectedTask.id"
+        :project-id="selectedTask.projectId"
+        :local="product.local.value"
+        :tasks="projectTasks(selectedTask.projectId)"
+        :initial-task="selectedTask"
+        initial-mode="stage-draft"
+        @settings="navigate({ name: 'settings' })"
+        @close="managerOpen = false"
+        @accepted="proposalAccepted"
+        @draft-accepted="stageDraftAccepted"
+        @task="openProposalTask"
+        @review="openProposalReview"
       />
     </main>
     <main

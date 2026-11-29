@@ -1,6 +1,8 @@
 import { ApiError } from "../api";
 
 const messages: Record<string, string> = {
+  APPROVAL_REQUIRED:
+    "请先完成并批准最新上游工件，再刷新任务状态后生成当前阶段草稿。",
   CONVERSATION_PROPOSAL_CONFLICT:
     "此提案版本无法确认，请重新读取历史并审阅保存的版本。",
   CONTROL_PLANE_UNAVAILABLE:

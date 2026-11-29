@@ -20,12 +20,23 @@ import {
 } from "../workflow";
 import ArtifactEditor from "./ArtifactEditor.vue";
 import StatusBadge from "./StatusBadge.vue";
+import { stageDraftSchema } from "@titan/contracts";
 const props = defineProps<{
   task: Task;
   artifacts: Artifact[];
   artifactsError?: string;
 }>();
-const emit = defineEmits<{ refresh: []; notify: [message: string]; run: [] }>();
+const emit = defineEmits<{
+  refresh: [];
+  notify: [message: string];
+  run: [];
+  draft: [];
+}>();
+const canGenerateDraft = computed(
+  () =>
+    props.task.status === "active" &&
+    stageDraftSchema.safeParse(props.task.stage).success,
+);
 const selectedStage = ref<string>(props.task.stage);
 watch(
   () => [props.task.id, props.task.stage],
@@ -129,6 +140,19 @@ async function advance() {
       </li>
     </ol>
   </section>
+  <section v-if="canGenerateDraft" class="panel stage-draft-entry">
+    <div>
+      <h3>准备{{ stageLabel(task.stage) }}草稿</h3>
+      <p>项目经理依据已批准的上游生成当前阶段草稿，由你确认保存并单独审批。</p>
+    </div>
+    <button
+      data-action="generate-stage-draft"
+      class="button"
+      @click="emit('draft')"
+    >
+      生成{{ stageLabel(task.stage) }}草稿 <ArrowRight :size="15" />
+    </button>
+  </section>
   <p v-if="artifactsError" role="alert" class="notice error">
     工件读取失败：{{ artifactsError }}
   </p>
@@ -212,3 +236,27 @@ async function advance() {
     </aside>
   </div>
 </template>
+
+<style scoped>
+.stage-draft-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+.stage-draft-entry p {
+  margin-top: 8px;
+  line-height: 1.8;
+  color: var(--product-soft-ink);
+}
+.stage-draft-entry button {
+  flex-shrink: 0;
+}
+@media (max-width: 768px) {
+  .stage-draft-entry {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+</style>

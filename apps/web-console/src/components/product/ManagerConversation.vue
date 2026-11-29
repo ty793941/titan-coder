@@ -12,18 +12,27 @@ import type {
   ConversationSnapshot,
   ConversationTurn,
 } from "@titan/contracts";
-import type { LocalStatus, Provider } from "../../types";
+import { stageDraftSchema } from "@titan/contracts";
+import type { LocalStatus, Provider, Task } from "../../types";
 import { api, newRequestKey } from "../../api";
-import type { WorkProposalAccepted } from "../../api";
+import type { StageDraftAccepted, WorkProposalAccepted } from "../../api";
 import WorkProposalCard from "./WorkProposalCard.vue";
+import StageDraftCard from "./StageDraftCard.vue";
 import { productErrorMessage } from "../../product/errors";
-import { formatTime } from "../../workflow";
+import { formatTime, stageLabel } from "../../workflow";
 
-const props = defineProps<{ projectId: string; local: LocalStatus | null }>();
+const props = defineProps<{
+  projectId: string;
+  local: LocalStatus | null;
+  tasks?: Task[];
+  initialTask?: Task;
+  initialMode?: "question" | "work-proposal" | "stage-draft";
+}>();
 const emit = defineEmits<{
   settings: [];
   close: [];
   accepted: [result: WorkProposalAccepted];
+  draftAccepted: [result: StageDraftAccepted];
   task: [id: string];
   review: [id: string];
 }>();
@@ -41,7 +50,25 @@ const feed = ref<HTMLElement>();
 const input = ref<HTMLTextAreaElement>();
 const loaded = ref(false);
 const chosen = ref(false);
-const mode = ref<"question" | "work-proposal">("question");
+const mode = ref<"question" | "work-proposal" | "stage-draft">(
+  props.initialMode ?? "question",
+);
+const taskId = ref(props.initialTask?.id ?? "");
+const draftTasks = computed(() =>
+  (props.tasks ?? (props.initialTask ? [props.initialTask] : [])).flatMap(
+    (task) => {
+      const stage = stageDraftSchema.safeParse(task.stage);
+      return task.projectId === props.projectId &&
+        task.status === "active" &&
+        stage.success
+        ? [{ ...task, stage: stage.data }]
+        : [];
+    },
+  ),
+);
+const draftTask = computed(() =>
+  draftTasks.value.find((task) => task.id === taskId.value),
+);
 const historyRevision = ref(0);
 let alive = true;
 let request: ConversationRequest | undefined;
@@ -134,7 +161,9 @@ async function send() {
     running.value ||
     !configured.value ||
     !props.local?.csrfToken ||
-    !loaded.value
+    !loaded.value ||
+    text.length > 4000 ||
+    (mode.value === "stage-draft" && !draftTask.value)
   )
     return;
   if (
@@ -142,15 +171,23 @@ async function send() {
     request.text !== text ||
     request.provider !== provider.value ||
     (request.modelRef ?? "") !== model.value.trim() ||
-    request.mode !==
-      (mode.value === "work-proposal" ? "work-proposal" : undefined)
+    request.mode !== (mode.value === "question" ? undefined : mode.value) ||
+    (mode.value === "stage-draft" &&
+      (request.taskId !== draftTask.value?.id ||
+        request.taskVersion !== draftTask.value?.version ||
+        request.stage !== draftTask.value?.stage))
   ) {
     request = {
       requestId: newRequestKey(),
       text,
       provider: provider.value,
-      ...(mode.value === "work-proposal"
-        ? { mode: "work-proposal" as const }
+      ...(mode.value !== "question" ? { mode: mode.value } : {}),
+      ...(mode.value === "stage-draft" && draftTask.value
+        ? {
+            taskId: draftTask.value.id,
+            taskVersion: draftTask.value.version,
+            stage: draftTask.value.stage,
+          }
         : {}),
       ...(model.value.trim() ? { modelRef: model.value.trim() } : {}),
     };
@@ -190,7 +227,8 @@ async function cancel() {
 }
 function retry(turn: ConversationTurn) {
   draft.value = turn.text;
-  mode.value = turn.mode === "work-proposal" ? "work-proposal" : "question";
+  mode.value = turn.mode ?? "question";
+  if (turn.mode === "stage-draft") taskId.value = turn.stageDraft?.taskId ?? "";
   provider.value = turn.provider;
   chosen.value = true;
   model.value = turn.modelRef ?? "";
@@ -204,7 +242,8 @@ watch(
     controller?.abort();
     snapshot.value = { projectId: props.projectId, turns: [] };
     draft.value = "";
-    mode.value = "question";
+    mode.value = props.initialMode ?? "question";
+    taskId.value = props.initialTask?.id ?? "";
     request = undefined;
     loading.value = true;
     loaded.value = false;
@@ -247,8 +286,8 @@ onBeforeUnmount(() => {
         'has-proposals': snapshot.turns.some(
           (turn) =>
             turn.status === 'completed' &&
-            turn.mode === 'work-proposal' &&
-            turn.proposal,
+            ((turn.mode === 'work-proposal' && turn.proposal) ||
+              (turn.mode === 'stage-draft' && turn.stageDraft)),
         ),
       }"
       role="log"
@@ -290,11 +329,23 @@ onBeforeUnmount(() => {
             <span class="small-dot green" />{{
               turn.mode === "work-proposal"
                 ? "正在整理目标与问题确认草稿…"
-                : "正在整理项目背景并回复…"
+                : turn.mode === "stage-draft"
+                  ? "正在核对上游依据并生成当前阶段草稿…"
+                  : "正在整理项目背景并回复…"
             }}
           </p>
           <template v-else-if="turn.status === 'completed'">
             <p>{{ turn.reply }}</p>
+            <StageDraftCard
+              v-if="turn.mode === 'stage-draft'"
+              :key="`${turn.id}:${historyRevision}`"
+              :project-id="projectId"
+              :turn="turn"
+              :csrf-token="local?.csrfToken"
+              @accepted="(result) => emit('draftAccepted', result)"
+              @review="(id) => emit('review', id)"
+              @reload="reloadHistory"
+            />
             <WorkProposalCard
               v-if="turn.mode === 'work-proposal'"
               :key="`${turn.id}:${historyRevision}`"
@@ -315,7 +366,7 @@ onBeforeUnmount(() => {
                   : turn.errorCode === "CONVERSATION_INTERRUPTED"
                     ? "上次回复因本机服务重启而中断，未自动重试。"
                     : turn.errorCode === "CONVERSATION_PROPOSAL_INVALID"
-                      ? "提案未通过结构或安全校验，没有创建工作目标。请补充要求后重新生成。"
+                      ? "草稿未通过结构或安全校验，没有保存。请补充要求后重新生成。"
                       : turn.errorCode === "CONVERSATION_TIMEOUT"
                         ? "本轮回复超时，请稍后重试。"
                         : "本轮回复未完成，请检查模型权限或网络后重试。"
@@ -336,12 +387,36 @@ onBeforeUnmount(() => {
           :disabled="submitting || !!running"
         >
           <option value="question">普通问答</option>
-          <option value="work-proposal">生成工作提案</option></select
+          <option value="work-proposal">生成工作提案</option>
+          <option value="stage-draft">生成阶段草稿</option></select
         ><span>{{
           mode === "work-proposal"
             ? "生成目标、成功标准与草稿，审阅后由你确认保存。"
-            : "讨论项目背景、风险和下一步。"
+            : mode === "stage-draft"
+              ? "生成当前阶段草稿，确认保存后仍需单独审批。"
+              : "讨论项目背景、风险和下一步。"
         }}</span>
+      </div>
+      <div v-if="mode === 'stage-draft'" class="manager-intent">
+        <label for="manager-task">工作目标</label>
+        <select
+          id="manager-task"
+          v-model="taskId"
+          :disabled="submitting || !!running"
+        >
+          <option value="">请选择工作目标</option>
+          <option v-for="task in draftTasks" :key="task.id" :value="task.id">
+            {{ task.title }} · {{ stageLabel(task.stage) }} · 版本
+            {{ task.version }}
+          </option>
+        </select>
+        <span v-if="draftTask"
+          >当前阶段：{{ stageLabel(draftTask.stage) }} · 任务版本
+          {{ draftTask.version }}</span
+        >
+        <p class="manager-stage-note">
+          仅支持已推进到研究、设计、结构或计划的进行中任务。请先完成上游批准并推进阶段；生成前服务端会验证真实上游依据，缺少批准时无法生成。
+        </p>
       </div>
       <div class="manager-model">
         <label for="manager-provider">模型服务</label
@@ -409,6 +484,8 @@ onBeforeUnmount(() => {
             submitting ||
             !configured ||
             !loaded ||
+            !local?.csrfToken ||
+            (mode === 'stage-draft' && !draftTask) ||
             !draft.trim() ||
             draft.length > 4000
           "
@@ -418,7 +495,9 @@ onBeforeUnmount(() => {
               ? "正在发送…"
               : mode === "work-proposal"
                 ? "生成工作提案"
-                : "发送问题"
+                : mode === "stage-draft"
+                  ? "生成阶段草稿"
+                  : "发送问题"
           }}
         </button>
       </footer>
@@ -572,6 +651,13 @@ onBeforeUnmount(() => {
 .manager-intent select {
   width: auto;
   min-height: 44px;
+  max-width: 100%;
+}
+.manager-stage-note {
+  flex-basis: 100%;
+  color: var(--product-soft-ink);
+  font-size: 12px;
+  line-height: 1.8;
 }
 .manager-intent > span {
   color: var(--product-soft-ink);
