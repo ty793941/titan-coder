@@ -8,6 +8,7 @@ const proposal = {
   title: '退款进度研究',
   content: '# 研究\n\n待验证问题：退款状态来源。',
   sourceArtifacts: [{ artifactId: 'artifact_1', checksum: `sha256:${'a'.repeat(64)}` }],
+  previousArtifactId: null,
 };
 
 describe('阶段草稿契约', () => {

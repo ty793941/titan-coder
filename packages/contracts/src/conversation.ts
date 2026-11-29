@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { workProposalSchema, proposalChecksumSchema } from "./work-proposals.js";
+import { stageDraftSchema, stageDraftProposalSchema, stageDraftContextSchema } from "./stage-drafts.js";
 
 export const conversationProjectIdSchema = z
   .string()
@@ -10,6 +11,9 @@ export const conversationRequestSchema = z
     text: z.string().trim().min(1).max(4000),
     provider: z.enum(["codex", "qwen"]),
     mode: z.enum(["work-proposal", "stage-draft"]).optional(),
+    taskId: z.string().max(120).optional(),
+    taskVersion: z.number().int().positive().optional(),
+    stage: stageDraftSchema.optional(),
     modelRef: z
       .string()
       .trim()
@@ -24,14 +28,24 @@ export const conversationContextSchema = z
     projectId: conversationProjectIdSchema,
     name: z.string().max(200),
     goal: z.string().max(2000),
+    stageDraftContext: stageDraftContextSchema.optional(),
     tasks: z
       .array(
         z
           .object({
             id: z.string().max(120),
             title: z.string().max(200),
+            goal: z.string().max(2000).optional(),
             stage: z.string().max(40),
             status: z.string().max(40),
+            version: z.number().int().positive().optional(),
+            approvedArtifacts: z.array(z.object({
+              artifactId: z.string().max(200),
+              type: z.string().max(40),
+              version: z.number().int().positive(),
+              checksum: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+              content: z.string().max(12000).optional(),
+            }).strict()).max(20).optional(),
           })
           .strict(),
       )
@@ -48,17 +62,10 @@ export const conversationTurnSchema = z
     modelRef: z.string().max(120).optional(),
     status: z.enum(["running", "completed", "failed", "cancelled"]),
     reply: z.string().max(16000).optional(),
-    mode: z.literal("work-proposal").optional(),
+    mode: z.enum(["work-proposal", "stage-draft"]).optional(),
     proposal: workProposalSchema.optional(),
     proposalChecksum: proposalChecksumSchema.optional(),
-    stageDraft: z.object({
-      taskId: z.string().max(120),
-      taskVersion: z.number().int().positive(),
-      stage: z.enum(["research", "design", "structure", "plan"]),
-      title: z.string().max(160),
-      content: z.string().max(1_048_576),
-      sourceArtifacts: z.array(z.object({ artifactId: z.string().max(200), checksum: z.string().regex(/^sha256:[a-f0-9]{64}$/) }).strict()).max(20),
-    }).strict().optional(),
+    stageDraft: stageDraftProposalSchema.optional(),
     stageDraftChecksum: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
     errorCode: z
       .enum([
