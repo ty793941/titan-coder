@@ -33,6 +33,15 @@ const input = {
 };
 
 describe("只读项目经理问答", () => {
+  it("阶段草稿仅返回严格JSON且绑定受信任务上下文", async () => {
+    const stageDraftContext = { taskId: 'task-1', taskVersion: 2, stage: 'research' as const, taskTitle: '退款进度', goal: '明确退款', acceptanceCriteria: ['可追溯'], sourceArtifacts: [{ artifactId: 'q-1', checksum: `sha256:${'a'.repeat(64)}` }], previousArtifactId: null, sourceContents: [{ artifactId: 'q-1', content: '# 已批准问题确认' }] };
+    const proposal = { taskId: 'task-1', taskVersion: 2, stage: 'research', title: '研究草稿', content: '待验证：退款状态', sourceArtifacts: stageDraftContext.sourceArtifacts, previousArtifactId: null };
+    const adapter = fixture([{type:'text',payload:JSON.stringify(proposal)},{type:'session.completed'}]);
+    const result = await runConversation({ ...input, mode:'stage-draft', context: { ...input.context, stageDraftContext } }, adapter as unknown as RuntimeAdapter, new AbortController().signal);
+    expect(JSON.parse(result)).toEqual(proposal);
+    expect(JSON.stringify(adapter.sendInput.mock.calls)).toContain('sourceArtifacts');
+    expect(adapter.createSession).toHaveBeenCalledWith(expect.objectContaining({tools:[]}));
+  });
   it("工作提案模式要求严格JSON并继续禁止工具", async () => {
     const adapter = fixture([{ type: "text", payload: '{"title":"退款目标"}' }, { type: "session.completed" }]);
     await runConversation({ ...input, mode: "work-proposal" }, adapter as unknown as RuntimeAdapter, new AbortController().signal);

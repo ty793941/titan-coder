@@ -22,7 +22,12 @@ export const conversationRequestSchema = z
       .regex(/^[A-Za-z0-9._:/-]+$/)
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((input, ctx) => {
+    const targeted = input.taskId !== undefined || input.taskVersion !== undefined || input.stage !== undefined;
+    if (input.mode === 'stage-draft' ? !input.taskId || !input.taskVersion || !input.stage : targeted)
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: '阶段草稿必须指定任务、版本和阶段，其他模式不接受这些字段' });
+  });
 export const conversationContextSchema = z
   .object({
     projectId: conversationProjectIdSchema,
@@ -35,17 +40,8 @@ export const conversationContextSchema = z
           .object({
             id: z.string().max(120),
             title: z.string().max(200),
-            goal: z.string().max(2000).optional(),
             stage: z.string().max(40),
             status: z.string().max(40),
-            version: z.number().int().positive().optional(),
-            approvedArtifacts: z.array(z.object({
-              artifactId: z.string().max(200),
-              type: z.string().max(40),
-              version: z.number().int().positive(),
-              checksum: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-              content: z.string().max(12000).optional(),
-            }).strict()).max(20).optional(),
           })
           .strict(),
       )

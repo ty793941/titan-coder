@@ -7,6 +7,7 @@ import { providers, KeychainStore } from './keychain.mjs';
 import { LocalDaemon } from './local-daemon.mjs';
 import { ConversationHost } from './conversations.mjs';
 import { acceptWorkProposal } from './work-proposals.mjs';
+import { acceptStageDraft, stageDraftContext } from './stage-drafts.mjs';
 import { conversationRequestSchema } from '../../../packages/contracts/dist/index.js';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
@@ -58,6 +59,12 @@ export function createGateway({ root, controlPlaneUrl = 'http://127.0.0.1:3301',
       if (mutation && (!origin || !allowed.includes(origin) || !request.headers['content-type']?.startsWith('application/json'))) throw new Error('LOCAL_ORIGIN_REQUIRED');
       if (url.pathname.startsWith('/local-api/')) {
         if (mutation && !safeEqual(request.headers['x-titan-csrf'], csrfToken)) throw new Error('CSRF_INVALID');
+        const stageAccept = /^\/local-api\/projects\/([A-Za-z0-9_-]{1,120})\/tasks\/([A-Za-z0-9_-]{1,120})\/stage-drafts\/accept$/.exec(url.pathname);
+        if (stageAccept && request.method === 'POST') {
+          const [, projectId, taskId] = stageAccept;
+          send(201, await acceptStageDraft({ projectId, taskId, input: await jsonBody(request), conversations, controlPlaneUrl, consoleToken }));
+          return;
+        }
         const conversation = /^\/local-api\/projects\/([A-Za-z0-9_-]{1,120})\/conversation(?:\/(turns|cancel|accept))?$/.exec(url.pathname);
         if (conversation) {
           const [, projectId, action] = conversation;
@@ -85,6 +92,9 @@ export function createGateway({ root, controlPlaneUrl = 'http://127.0.0.1:3301',
             return;
           }
           const context = { projectId, name: project.name.slice(0, 200), goal: project.goal.slice(0, 2000), tasks: (snapshot.tasks ?? []).filter(item => item.projectId === projectId).slice(0, 20).map(item => ({ id: item.id, title: item.title.slice(0, 200), stage: item.stage, status: item.status })) };
+          if (action === 'turns' && input.mode === 'stage-draft') {
+            context.stageDraftContext = await stageDraftContext({ controlPlaneUrl, consoleToken }, projectId, input);
+          } else if (action === 'turns' && (input.taskId || input.taskVersion || input.stage)) throw new Error('INVALID_REQUEST');
           const result = await conversations.request(action === 'turns' ? 'send' : action === 'cancel' ? 'cancel' : 'read', projectId, input, context);
           send(action === 'turns' ? 202 : 200, result);
           return;
@@ -117,7 +127,7 @@ export function createGateway({ root, controlPlaneUrl = 'http://127.0.0.1:3301',
         send(404, { code: 'NOT_FOUND', message: messages.NOT_FOUND }); return;
       }
       if (url.pathname.startsWith('/api/')) {
-        if (/^\/api\/projects\/[^/]+\/work-proposals(?:\/|$)/.test(decodeURIComponent(url.pathname))) {
+        if (/^\/api\/projects\/[^/]+\/work-proposals(?:\/|$)/.test(decodeURIComponent(url.pathname)) || /^\/api\/projects\/[^/]+\/tasks\/[^/]+\/stage-drafts(?:\/|$)/.test(decodeURIComponent(url.pathname))) {
           send(403, { code: 'PROPOSAL_CONFIRMATION_REQUIRED', message: messages.PROPOSAL_CONFIRMATION_REQUIRED });
           return;
         }

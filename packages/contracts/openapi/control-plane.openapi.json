@@ -17,7 +17,7 @@
     "source": "packages/contracts/src/schemas.ts; apps/control-plane/src/modules/**; apps/control-plane/src/common/http-error.filter.ts",
     "template": "packages/contracts/openapi/generate.mjs",
     "templateVersion": 3,
-    "generatedAt": "2026-11-28T06:52:26.121Z"
+    "generatedAt": "2026-11-29T10:43:32.658Z"
   },
   "x-reserved-only": [
     "ConnectRPC",
@@ -133,6 +133,146 @@
           }
         },
         "x-idempotency-required": true
+      }
+    },
+    "/api/projects/{projectId}/tasks/{taskId}/stage-drafts/context": {
+      "get": {
+        "operationId": "getStageDraftContext",
+        "summary": "读取当前准备阶段的已批准上游依据",
+        "description": "仅active且research/design/structure/plan阶段。task锁下核对最新上游批准全链，复用受控Artifact正文读取；正文只供本机只读草稿生成，不写入事件或Temporal历史。",
+        "security": [
+          {
+            "ConsoleBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务版本、当前阶段、上游全链及每项最多3000字符正文、同阶段版本围栏。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageDraftContext"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/projects/{projectId}/tasks/{taskId}/stage-drafts/accept": {
+      "post": {
+        "operationId": "acceptStageDraft",
+        "summary": "确认保存来源绑定的阶段草稿",
+        "description": "Console Bearer可信入口。校验规范化草稿SHA-256，task行锁下先按sourceTurnId重放，再校验任务版本、当前阶段、最新批准上游全链及previousArtifactId；变化409。调用现有领域服务原子创建pending/draft Artifact和安全事件。浏览器必须通过同源CSRF本机入口从私有历史取正文，通用代理禁止旁路。",
+        "security": [
+          {
+            "ConsoleBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageDraftPersistRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新建或重放原草稿，不批准、不推进、不启动Run。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageDraftAcceptance"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/api/projects/{projectId}/work-proposals/accept": {
@@ -7455,6 +7595,313 @@
         ],
         "additionalProperties": false
       },
+      "StageDraft": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "x-trim": true,
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "taskVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "research",
+              "design",
+              "structure",
+              "plan"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "x-trim": true,
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "content": {
+            "type": "string",
+            "x-trim": true,
+            "minLength": 1,
+            "maxLength": 16000
+          },
+          "sourceArtifacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "x-trim": true,
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "checksum": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "artifactId",
+                "checksum"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "previousArtifactId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "x-trim": true,
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "taskVersion",
+          "stage",
+          "title",
+          "content",
+          "sourceArtifacts",
+          "previousArtifactId"
+        ],
+        "additionalProperties": false
+      },
+      "StageDraftContext": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "x-trim": true,
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "taskVersion": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "research",
+              "design",
+              "structure",
+              "plan"
+            ]
+          },
+          "sourceArtifacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "x-trim": true,
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "checksum": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "artifactId",
+                "checksum"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "previousArtifactId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "x-trim": true,
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taskTitle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "acceptanceCriteria": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 20
+          },
+          "sourceContents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "artifactId": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "content": {
+                  "type": "string",
+                  "maxLength": 3000
+                }
+              },
+              "required": [
+                "artifactId",
+                "content"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "taskId",
+          "taskVersion",
+          "stage",
+          "sourceArtifacts",
+          "previousArtifactId",
+          "taskTitle",
+          "goal",
+          "acceptanceCriteria",
+          "sourceContents"
+        ],
+        "additionalProperties": false
+      },
+      "StageDraftPersistRequest": {
+        "type": "object",
+        "properties": {
+          "sourceTurnId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proposalChecksum": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "taskId": {
+                "type": "string",
+                "x-trim": true,
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "taskVersion": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "stage": {
+                "type": "string",
+                "enum": [
+                  "research",
+                  "design",
+                  "structure",
+                  "plan"
+                ]
+              },
+              "title": {
+                "type": "string",
+                "x-trim": true,
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "content": {
+                "type": "string",
+                "x-trim": true,
+                "minLength": 1,
+                "maxLength": 16000
+              },
+              "sourceArtifacts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "artifactId": {
+                      "type": "string",
+                      "x-trim": true,
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "checksum": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "artifactId",
+                    "checksum"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 4
+              },
+              "previousArtifactId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "x-trim": true,
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "taskId",
+              "taskVersion",
+              "stage",
+              "title",
+              "content",
+              "sourceArtifacts",
+              "previousArtifactId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "sourceTurnId",
+          "proposalChecksum",
+          "confirmed",
+          "proposal"
+        ],
+        "additionalProperties": false
+      },
       "CollaborationMemberRequest": {
         "type": "object",
         "properties": {
@@ -8843,6 +9290,34 @@
           "sourceTurnId",
           "proposalChecksum",
           "task",
+          "artifact"
+        ],
+        "additionalProperties": false
+      },
+      "StageDraftAcceptance": {
+        "type": "object",
+        "properties": {
+          "sourceTurnId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proposalChecksum": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "taskId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/Artifact"
+          }
+        },
+        "required": [
+          "sourceTurnId",
+          "proposalChecksum",
+          "taskId",
           "artifact"
         ],
         "additionalProperties": false

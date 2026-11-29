@@ -4,6 +4,7 @@ import * as source from '../dist/schemas.js';
 import * as orchestration from '../dist/orchestration.js';
 import * as proposals from '../dist/work-proposals.js';
 import * as collaboration from '../dist/collaboration.js';
+import * as stageDrafts from '../dist/stage-drafts.js';
 import { errorCodes } from '../dist/errors.js';
 
 // 仅用于离线协议工件生成，不注册运行时路由；新增 Zod 类型必须显式支持。
@@ -112,6 +113,9 @@ const schemas = Object.fromEntries(Object.entries({
   OrchestrationEmptyRequest: orchestration.orchestrationEmptyRequestSchema,
   WorkProposal: proposals.workProposalSchema,
   WorkProposalAcceptRequest: proposals.workProposalAcceptRequestSchema,
+  StageDraft: stageDrafts.stageDraftProposalSchema,
+  StageDraftContext: stageDrafts.stageDraftContextSchema,
+  StageDraftPersistRequest: stageDrafts.stageDraftPersistSchema,
   CollaborationMemberRequest: collaboration.collaborationMemberRequestSchema,
   CollaborationAssignmentRequest: collaboration.assignmentCreateRequestSchema,
   CollaborationReviewRequest: collaboration.reviewRequestCreateSchema,
@@ -159,6 +163,7 @@ Object.assign(schemas, {
   Task: object({ id, projectId: id, title: text, goal: text, acceptanceCriteria: array(text), priority: jsonSchema(source.prioritySchema),
     stage: jsonSchema(source.taskStageSchema), status: { type: 'string', enum: ['active', 'blocked', 'paused', 'cancelled', 'failed', 'completed'] }, version: positive, createdAt: date }),
   WorkProposalAcceptance: object({ sourceTurnId: { type: 'string', format: 'uuid' }, proposalChecksum: { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' }, task: ref('Task'), artifact: ref('Artifact') }),
+  StageDraftAcceptance: object({ sourceTurnId: { type: 'string', format: 'uuid' }, proposalChecksum: { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' }, taskId: id, artifact: ref('Artifact') }),
   Session: object({ id, taskId: id, status: ref('ExecutionStatus'), entryAgent: { type: 'string', const: 'project-manager' }, planHash: id, createdAt: date, environmentType: { type: 'string', enum: ['local', 'cloud'] }, parentSessionId: id },
     ['id', 'taskId', 'status', 'entryAgent', 'createdAt']),
   Run: object({ id, sessionId: id, attempt: positive, status: ref('ExecutionStatus'), checkpointId: id, errorCode: text, createdAt: date },
@@ -254,6 +259,14 @@ const create = (path, name, body, output, description) => operation('post', path
 });
 create('/api/projects', 'Project', 'ProjectCreateRequest', 'Project', '创建本机开发项目。');
 create('/api/projects/{projectId}/tasks', 'Task', 'TaskCreateRequest', 'Task', '创建初始 questions 阶段 Task；humanOwner 当前接受但不持久化。');
+operation('get', '/api/projects/{projectId}/tasks/{taskId}/stage-drafts/context', 'getStageDraftContext', '读取当前准备阶段的已批准上游依据', {
+  auth: 'console', responses: { '200': response('任务版本、当前阶段、上游全链及每项最多3000字符正文、同阶段版本围栏。', ref('StageDraftContext')) },
+  description: '仅active且research/design/structure/plan阶段。task锁下核对最新上游批准全链，复用受控Artifact正文读取；正文只供本机只读草稿生成，不写入事件或Temporal历史。',
+});
+operation('post', '/api/projects/{projectId}/tasks/{taskId}/stage-drafts/accept', 'acceptStageDraft', '确认保存来源绑定的阶段草稿', {
+  auth: 'console', body: 'StageDraftPersistRequest', responses: { '201': response('新建或重放原草稿，不批准、不推进、不启动Run。', ref('StageDraftAcceptance')) },
+  description: 'Console Bearer可信入口。校验规范化草稿SHA-256，task行锁下先按sourceTurnId重放，再校验任务版本、当前阶段、最新批准上游全链及previousArtifactId；变化409。调用现有领域服务原子创建pending/draft Artifact和安全事件。浏览器必须通过同源CSRF本机入口从私有历史取正文，通用代理禁止旁路。',
+});
 operation('post', '/api/projects/{projectId}/work-proposals/accept', 'acceptWorkProposal', '确认工作提案并原子创建任务和待审批草稿', {
   auth: 'console', body: 'WorkProposalAcceptRequest',
   description: 'Console Bearer且confirmed=true。规范化提案SHA-256必须与proposalChecksum一致；project行锁下以sourceTurnId固定去重，不使用客户端Idempotency-Key改变来源。相同来源同正文重复返回201及原始结果，异正文409 IDEMPOTENCY_CONFLICT。复用领域服务在同一事务创建questions/active Task及draft/pending questions工件，任何失败回滚任务、工件元数据、事件和幂等记录，不自动审批、推进或创建Run。本机网关从私有历史读取来源；本接口为可信本机客户端的显式确认，不证明模型语义正确。',

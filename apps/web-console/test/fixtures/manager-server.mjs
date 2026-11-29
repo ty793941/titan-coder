@@ -43,14 +43,24 @@ const service = new ConversationDaemon(
         sendInput: async () => {},
         streamEvents: async function* () {
           await delay(
-            input.text.startsWith("离线验收：取消提案") ? 5000 : 700,
+            input.text.startsWith("离线验收：取消") ? 5000 : 700,
             undefined,
             { signal },
           );
           yield {
             type: "text",
             payload:
-              input.mode === "work-proposal"
+              input.mode === "stage-draft"
+                ? input.text.startsWith("离线验收：非法阶段") ? "非法输出" : JSON.stringify({
+                    taskId: input.context.stageDraftContext.taskId,
+                    taskVersion: input.context.stageDraftContext.taskVersion,
+                    stage: input.context.stageDraftContext.stage,
+                    previousArtifactId: input.context.stageDraftContext.previousArtifactId,
+                    sourceArtifacts: input.context.stageDraftContext.sourceArtifacts,
+                    title: "退款进度阶段草稿 · 离线验收",
+                    content: "# 阶段草稿 · 离线验收\n\n## 依据\n根据已批准的问题范围与上游资料整理。\n\n## 分析与方案\n先明确退款状态来源、异常分类和用户反馈。当前未进行外部检索，仍需人工验证。\n\n## 风险与待确认\n状态延迟和通知频率尚待确认。\n\n## 验证与下一步\n逐项核对成功标准，保存后单独审批。",
+                  })
+                : input.mode === "work-proposal"
                 ? input.text.startsWith("离线验收：非法提案")
                   ? "这不是有效的结构化提案"
                   : JSON.stringify({

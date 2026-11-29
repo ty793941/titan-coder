@@ -37,6 +37,24 @@ async function fixture() {
 }
 
 describe("项目对话 Daemon", () => {
+  it('阶段草稿绑定服务端上下文并持久化可恢复，错误任务和凭证输出被拒绝', async () => {
+    const h = await fixture();
+    const stageDraftContext = { taskId: 'task-1', taskVersion: 2, stage: 'research' as const, taskTitle: '退款', goal: '明确范围', acceptanceCriteria: ['可追溯'], sourceArtifacts: [{ artifactId:'q-1', checksum:`sha256:${'a'.repeat(64)}` }], previousArtifactId: null, sourceContents:[{artifactId:'q-1',content:'问题确认'}] };
+    const draft = { taskId:'task-1', taskVersion:2, stage:'research', title:'研究草稿', content:'假设待验证', sourceArtifacts:stageDraftContext.sourceArtifacts, previousArtifactId:null };
+    const send = () => h.service.send({...context,stageDraftContext}, {...request(),mode:'stage-draft',taskId:'task-1',taskVersion:2,stage:'research'});
+    try {
+      h.execute.mockResolvedValue(JSON.stringify(draft));
+      await send();
+      await vi.waitFor(async () => expect((await h.service.read(context.projectId)).turns.at(-1)?.stageDraft).toEqual(draft));
+      expect((await new ConversationDaemon(h.directory).read(context.projectId)).turns.at(-1)?.stageDraft).toEqual(draft);
+      for (const invalid of [{...draft,taskId:'other'}, {...draft,content:'offline-private-credential'}]) {
+        h.execute.mockResolvedValue(JSON.stringify(invalid));
+        await send();
+        await vi.waitFor(async () => expect((await h.service.read(context.projectId)).turns.at(-1)?.errorCode).toBe('CONVERSATION_PROPOSAL_INVALID'));
+        expect((await h.service.read(context.projectId)).turns.at(-1)?.stageDraft).toBeUndefined();
+      }
+    } finally { await h.service.close(); }
+  });
   it('JSON转义不能使实际凭证进入已解码提案或私有历史', async () => {
     const h = await fixture();
     const encoded = JSON.stringify({ title: '退款', goal: 'offline-private-credential', acceptanceCriteria: ['可查进度'], priority: 'medium', questions: '问题确认' }).replaceAll('o', '\\u006f');

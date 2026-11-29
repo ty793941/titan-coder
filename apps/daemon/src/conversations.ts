@@ -9,6 +9,7 @@ import {
   conversationRequestSchema,
   conversationSnapshotSchema,
   workProposalSchema,
+  stageDraftProposalSchema,
 } from "@titan/contracts";
 import type {
   ConversationContext,
@@ -190,6 +191,11 @@ export class ConversationDaemon {
           throw new Error("CONVERSATION_REQUEST_CONFLICT");
         return snapshot;
       }
+      if (request.mode === 'stage-draft') {
+        const source = context.stageDraftContext;
+        if (!source || source.taskId !== request.taskId || source.taskVersion !== request.taskVersion || source.stage !== request.stage)
+          throw new Error('CONVERSATION_PROPOSAL_CONFLICT');
+      } else if (request.taskId || request.taskVersion || request.stage || context.stageDraftContext) throw new Error('CONVERSATION_INVALID_REQUEST');
       if (!Number.isSafeInteger(expiresAt) || Date.now() >= expiresAt)
         throw new Error("CONVERSATION_UNAVAILABLE");
       if (
@@ -286,6 +292,15 @@ export class ConversationDaemon {
           signal,
         )
           .then((reply) => {
+            if (request.mode === 'stage-draft') {
+              try {
+                const proposal = stageDraftProposalSchema.parse(JSON.parse(reply));
+                const source = context.stageDraftContext!;
+                if (reply.length > 32000 || containsSensitive(proposal, secrets) || proposal.taskId !== source.taskId || proposal.taskVersion !== source.taskVersion || proposal.stage !== source.stage || proposal.previousArtifactId !== source.previousArtifactId || JSON.stringify(proposal.sourceArtifacts) !== JSON.stringify(source.sourceArtifacts)) throw new Error();
+                const stageDraftChecksum = `sha256:${createHash('sha256').update(JSON.stringify(proposal)).digest('hex')}`;
+                return this.finish(context.projectId, turn.id, { status: 'completed', stageDraft: proposal, stageDraftChecksum, reply: `已生成阶段草稿：${proposal.title}。确认保存后仍需单独审批。` });
+              } catch { throw new Error('CONVERSATION_PROPOSAL_INVALID'); }
+            }
             if (request.mode === "work-proposal") {
               try {
                 if (reply.length > 32000 || containsSensitive(reply, secrets) || /(?:https?|wss?):\/\//i.test(reply)) throw new Error();
@@ -341,7 +356,7 @@ export class ConversationDaemon {
   private async finish(
     projectId: string,
     turnId: string,
-    result: Pick<ConversationTurn, "status" | "reply" | "errorCode" | "proposal" | "proposalChecksum">,
+    result: Pick<ConversationTurn, "status" | "reply" | "errorCode" | "proposal" | "proposalChecksum" | "stageDraft" | "stageDraftChecksum">,
   ): Promise<void> {
     await this.locked(projectId, async () => {
       const snapshot = await this.load(projectId);

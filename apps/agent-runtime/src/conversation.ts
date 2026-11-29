@@ -5,6 +5,7 @@ import {
   sanitizeSensitive,
 } from "@titan/agent-core";
 import type { RuntimeAdapter, RuntimeSessionConfig } from "@titan/agent-core";
+import { stageDraftProposalSchema } from "@titan/contracts";
 import type { ConversationContext } from "@titan/contracts";
 
 export type ConversationInput = {
@@ -12,7 +13,7 @@ export type ConversationInput = {
   credential: string;
   baseUrl?: string;
   modelRef?: string;
-  mode?: "work-proposal";
+  mode?: "work-proposal" | "stage-draft";
   sandbox: string;
   text: string;
   context: ConversationContext;
@@ -83,6 +84,10 @@ export async function runConversation(
       '仅返回一个严格 JSON 对象，不加代码围栏或说明。字段固定为 title(1–120字)、goal(1–2000字)、acceptanceCriteria(1–20项，每项1–500字)、priority(low/medium/high/critical)、questions(1–8000字的问题确认Markdown)。',
       '提出一个可验收工作目标，questions包含背景、范围、成功标准、风险和待确认问题。未知事实标为待确认。不得添加权限、工具、URL、密钥或已批准状态；提案尚未创建任务，不声称已经执行。',
     ] : []),
+    ...(input.mode === "stage-draft" ? [
+      '仅返回一个严格 JSON 对象，不加代码围栏或说明。字段固定为 taskId、taskVersion、stage、title、content、sourceArtifacts、previousArtifactId。身份、版本、阶段、来源和previousArtifactId必须逐字复制stageDraftContext，title最长160字、content最长16000字。',
+      '根据任务目标、当前阶段和已批准上游资料生成当前阶段可审阅草稿。研究只能整理已给依据、假设和验证计划，不能声称进行了外部检索。未知事实标为待确认。不得添加权限、工具、URL、密钥、已批准状态或执行结果。草稿尚未保存，不声称已经创建或批准。',
+    ] : []),
     JSON.stringify(
       sanitizeConversation(
         {
@@ -132,6 +137,16 @@ export async function runConversation(
       if (containsSensitive(text, secrets) || /(?:https?|wss?):\/\//i.test(text))
         throw new Error("CONVERSATION_PROPOSAL_INVALID");
       return text;
+    }
+    if (input.mode === "stage-draft") {
+      try {
+        const proposal = stageDraftProposalSchema.parse(JSON.parse(text));
+        const context = input.context.stageDraftContext;
+        if (!context || containsSensitive(proposal, secrets) || proposal.taskId !== context.taskId || proposal.taskVersion !== context.taskVersion || proposal.stage !== context.stage || proposal.previousArtifactId !== context.previousArtifactId || JSON.stringify(proposal.sourceArtifacts) !== JSON.stringify(context.sourceArtifacts)) throw new Error();
+        return JSON.stringify(proposal);
+      } catch {
+        throw new Error("CONVERSATION_PROPOSAL_INVALID");
+      }
     }
     return sanitizeConversation(text, secrets).slice(0, 16000);
   } finally {
