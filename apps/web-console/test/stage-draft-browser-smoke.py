@@ -37,14 +37,29 @@ with sync_playwright() as p:
         page.get_by_label('向项目经理提问').fill(text)
         panel.get_by_role('button',name='生成阶段草稿',exact=True).click()
     def artifacts(): return page.request.get(base+'/api/tasks/'+tid+'/artifacts').json()
+    # 旧草稿不能覆盖生成后新保存的同阶段版本。
+    generate()
+    stale=panel.get_by_role('region',name='阶段草稿').last
+    expect(stale).to_contain_text('当前未进行外部检索',timeout=15000)
+    post('/api/tasks/'+tid+'/artifacts', {'type':'research','content':'# 人工研究草稿\n此版本先保存，旧提案必须失效。','sourceArtifacts':[question['artifactId']]})
+    stale.get_by_role('button',name='确认保存草稿').click()
+    expect(stale.get_by_role('alert')).to_be_visible()
+    assert len([a for a in artifacts() if a['type']=='research'])==1
+    # 非法模型输出和主动取消都不能留下可确认卡片或正式工件。
+    generate('离线验收：非法阶段')
+    expect(panel.get_by_text('草稿未通过结构或安全校验',exact=False)).to_be_visible(timeout=15000)
+    generate('离线验收：取消阶段')
+    panel.get_by_role('button',name='停止回复').click()
+    expect(panel.get_by_text('本轮回复已停止。')).to_be_visible(timeout=15000)
+    assert panel.get_by_role('region',name='阶段草稿').count()==1
     generated=[]
     for index,(stage,label,next_stage,next_label) in enumerate([
         ('research','研究分析','design','方案设计'),('design','方案设计','structure','结构拆解'),('structure','结构拆解','plan','执行计划'),('plan','执行计划','implement','开发执行')]):
         generate()
-        expect(panel.get_by_role('region',name='阶段草稿')).to_have_count(index+1,timeout=15000)
+        expect(panel.get_by_role('region',name='阶段草稿')).to_have_count(index+2,timeout=15000)
         card = panel.get_by_role('region',name='阶段草稿').last
         expect(card).to_contain_text('当前未进行外部检索',timeout=15000)
-        assert len([a for a in artifacts() if a['type']==stage]) == 0
+        assert len([a for a in artifacts() if a['type']==stage]) == (1 if index==0 else 0)
         if index == 0:
             for width in (375,768,1024,1440):
                 page.set_viewport_size({'width':width,'height':1100})
@@ -58,18 +73,18 @@ with sync_playwright() as p:
             page.route('**/stage-drafts/accept',lose,times=1)
             card.get_by_role('button',name='确认保存草稿').click()
             expect(card.get_by_role('alert')).to_be_visible()
-            assert len([a for a in artifacts() if a['type']==stage])==1
+            assert len([a for a in artifacts() if a['type']==stage])==2
         card.get_by_role('button',name='确认保存草稿').click()
         expect(card).to_contain_text('已保存，等待审批')
-        saved=[a for a in artifacts() if a['type']==stage]
-        assert len(saved)==1 and saved[0]['reviewState']=='pending' and saved[0]['status']=='draft', (stage,saved)
-        generated.append(saved[0]['artifactId'])
+        saved=sorted([a for a in artifacts() if a['type']==stage],key=lambda a:a['version'])
+        assert len(saved)==(2 if index==0 else 1) and saved[-1]['reviewState']=='pending' and saved[-1]['status']=='draft', (stage,saved)
+        generated.append(saved[-1]['artifactId'])
         if index==0:
             panel=chat()
             card=panel.get_by_role('region',name='阶段草稿').last
             card.get_by_role('button',name='确认保存草稿').click()
             expect(card).to_contain_text('已保存，等待审批')
-            assert len([a for a in artifacts() if a['type']==stage])==1
+            assert len([a for a in artifacts() if a['type']==stage])==2
         card.get_by_role('button',name='进入草稿审批').click()
         expect(page.get_by_role('heading',name='审阅'+label+'。')).to_be_visible()
         expect(page.get_by_role('region',name='交付物正文')).to_contain_text('当前未进行外部检索')
