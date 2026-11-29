@@ -9,7 +9,7 @@ export const conversationRequestSchema = z
     requestId: z.string().uuid(),
     text: z.string().trim().min(1).max(4000),
     provider: z.enum(["codex", "qwen"]),
-    mode: z.literal("work-proposal").optional(),
+    mode: z.enum(["work-proposal", "stage-draft"]).optional(),
     modelRef: z
       .string()
       .trim()
@@ -51,6 +51,15 @@ export const conversationTurnSchema = z
     mode: z.literal("work-proposal").optional(),
     proposal: workProposalSchema.optional(),
     proposalChecksum: proposalChecksumSchema.optional(),
+    stageDraft: z.object({
+      taskId: z.string().max(120),
+      taskVersion: z.number().int().positive(),
+      stage: z.enum(["research", "design", "structure", "plan"]),
+      title: z.string().max(160),
+      content: z.string().max(1_048_576),
+      sourceArtifacts: z.array(z.object({ artifactId: z.string().max(200), checksum: z.string().regex(/^sha256:[a-f0-9]{64}$/) }).strict()).max(20),
+    }).strict().optional(),
+    stageDraftChecksum: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
     errorCode: z
       .enum([
         "CONVERSATION_FAILED",
