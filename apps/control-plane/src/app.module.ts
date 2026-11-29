@@ -37,10 +37,12 @@ import { CollaborationReviewsService } from './modules/collaboration/collaborati
 import { CollaborationHandoffsService } from './modules/collaboration/collaboration-handoffs.service.js';
 import { CollaborationInboxService } from './modules/collaboration/collaboration-inbox.service.js';
 import { CollaborationConsoleGuard } from './modules/collaboration/collaboration-auth.js';
+import { StageDraftsController } from './modules/stage-drafts/stage-drafts.controller.js';
+import { StageDraftsService } from './modules/stage-drafts/stage-drafts.service.js';
 
 @Module({
   imports: [DatabaseModule],
-  controllers: [ProjectsController, TasksController, SessionsController, RunsController, EventsController, ArtifactsController, DaemonsController, ConsoleController, HandoffsController, CloudExecutionsController, OrchestrationController, WorkflowInternalController, WorkProposalsController, CollaborationController],
-  providers: [IdempotencyService, EventsService, ProjectsService, TasksService, SessionsService, RunsService, ArtifactsService, DaemonsService, ExecutionService, ConsoleService, HandoffsService, CloudExecutionsService, WorkflowAuth, BackgroundJobsService, WorkflowCommandsService, SchedulesService, WorkProposalsService, CollaborationContext, CollaborationService, CollaborationReviewsService, CollaborationHandoffsService, CollaborationInboxService, CollaborationConsoleGuard],
+  controllers: [ProjectsController, TasksController, SessionsController, RunsController, EventsController, ArtifactsController, DaemonsController, ConsoleController, HandoffsController, CloudExecutionsController, OrchestrationController, WorkflowInternalController, WorkProposalsController, CollaborationController, StageDraftsController],
+  providers: [IdempotencyService, EventsService, ProjectsService, TasksService, SessionsService, RunsService, ArtifactsService, DaemonsService, ExecutionService, ConsoleService, HandoffsService, CloudExecutionsService, WorkflowAuth, BackgroundJobsService, WorkflowCommandsService, SchedulesService, WorkProposalsService, CollaborationContext, CollaborationService, CollaborationReviewsService, CollaborationHandoffsService, CollaborationInboxService, CollaborationConsoleGuard, StageDraftsService],
 })
 export class AppModule {}

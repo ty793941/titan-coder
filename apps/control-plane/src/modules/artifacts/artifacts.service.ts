@@ -11,6 +11,7 @@ import { DatabaseService } from '../../database/database.service.js';
 import type { Database } from '../../database/types.js';
 import type { Transaction } from 'kysely';
 import { IdempotencyService } from '../../common/idempotency.service.js';
+import type { DatabaseLike } from '../../common/idempotency.service.js';
 import { EventsService } from '../events/events.service.js';
 import { qrspiArtifactStages } from '../tasks/qrspi-gate.js';
 import { controlPlaneArtifactRoot, readArtifactContent, type ArtifactContentRoot } from './artifact-content.js';
@@ -114,27 +115,27 @@ export class ArtifactsService {
     });
   }
 
-  async get(artifactId: string): Promise<Artifact> {
-    const row = await this.database.db.selectFrom('artifact').selectAll().where('artifact_id', '=', artifactId).executeTakeFirst();
+  async get(artifactId: string, db: DatabaseLike = this.database.db): Promise<Artifact> {
+    const row = await db.selectFrom('artifact').selectAll().where('artifact_id', '=', artifactId).executeTakeFirst();
     if (!row) throw new DomainError('RESOURCE_NOT_FOUND', `artifact ${artifactId} was not found`);
     return this.toArtifact(row);
   }
 
-  async content(artifactId: string) {
-    const artifact = artifactSchema.parse(await this.get(identifier.parse(artifactId)));
-    const task = await this.database.db.selectFrom('task').select('project_id').where('id', '=', artifact.taskId).executeTakeFirst();
+  async content(artifactId: string, db: DatabaseLike = this.database.db) {
+    const artifact = artifactSchema.parse(await this.get(identifier.parse(artifactId), db));
+    const task = await db.selectFrom('task').select('project_id').where('id', '=', artifact.taskId).executeTakeFirst();
     if (!task || task.project_id !== artifact.projectId) throw new DomainError('PERMISSION_DENIED', 'artifact project does not match its task');
     const artifactRoot = controlPlaneArtifactRoot();
     const roots: ArtifactContentRoot[] = [{ workspacePath: resolve(artifactRoot, '../..'), artifactRoot,
       expectedPath: resolve(artifactRoot, `${artifact.artifactId}-v${artifact.version}.md`) }];
     if (artifact.sessionId) {
-      const session = await this.database.db.selectFrom('session').select(['task_id', 'execution_config', 'environment_type']).where('id', '=', artifact.sessionId).executeTakeFirst();
+      const session = await db.selectFrom('session').select(['task_id', 'execution_config', 'environment_type']).where('id', '=', artifact.sessionId).executeTakeFirst();
       if (!session || session.task_id !== artifact.taskId) throw new DomainError('PERMISSION_DENIED', 'artifact session does not match its task');
       const config = z.object({ workspacePath: z.string().startsWith('/') }).passthrough().safeParse(session.execution_config);
       let cloudScope: ArtifactContentRoot | undefined;
       if (session.environment_type === 'cloud') {
         if (artifact.createdBy.type !== 'daemon' || !artifact.reference) throw new DomainError('PERMISSION_DENIED', 'cloud artifact has no authenticated daemon provenance');
-        cloudScope = await cloudArtifactScope(this.database.db, artifact.sessionId, artifact.createdBy.id);
+        cloudScope = await cloudArtifactScope(db, artifact.sessionId, artifact.createdBy.id);
         roots.length = 0;
       }
       if (config.success && artifact.reference) {
